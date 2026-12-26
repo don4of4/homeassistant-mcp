@@ -176,7 +176,7 @@ export const SceneSchema = z.object({
 export const ScriptAttributesSchema = z.object({
     last_triggered: z.string().optional(),
     mode: z.string().optional(),
-    variables: z.record(z.any()).optional(),
+    variables: z.record(z.string(), z.any()).optional(),
     supported_features: z.number().optional(),
 });
 

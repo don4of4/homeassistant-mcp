@@ -27,7 +27,7 @@ if (process.env.HASS_BASE_URL && !process.env.HASS_HOST) {
 }
 
 import { get_hass } from './hass/index.js';
-import { LiteMCP } from 'litemcp';
+import { Tool, describeTool, startStdioServer } from './mcp/server.js';
 import { z } from 'zod';
 import { DomainSchema } from './schemas.js';
 
@@ -68,9 +68,6 @@ app.use(express.json());
 app.use(validateRequest);
 app.use(sanitizeInput);
 
-// Initialize LiteMCP
-const server = new LiteMCP('home-assistant', '0.1.0');
-
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.json({
@@ -79,14 +76,6 @@ app.get('/health', (req, res) => {
     version: '0.1.0'
   });
 });
-
-// Define Tool interface
-interface Tool {
-  name: string;
-  description: string;
-  parameters: z.ZodType<any>;
-  execute: (params: any) => Promise<any>;
-}
 
 // Array to track tools
 const tools: Tool[] = [];
@@ -260,16 +249,7 @@ app.post('/mcp', async (req, res) => {
 
       case 'tools/list':
         result = {
-          tools: tools.map(t => ({
-            name: t.name,
-            description: t.description,
-            inputSchema: {
-              type: 'object',
-              properties: {},
-              // Note: Full schema conversion would require zod-to-json-schema
-              // For now, clients can discover parameters through tool execution
-            }
-          }))
+          tools: tools.map(describeTool)
         };
         break;
 
@@ -543,7 +523,6 @@ async function main() {
       }
     }
   };
-  server.addTool(listDevicesTool);
   tools.push(listDevicesTool);
 
   // Add the Home Assistant control tool
@@ -584,9 +563,9 @@ async function main() {
     }),
     execute: async (params: CommandParams) => {
       try {
-        const domain = params.entity_id.split('.')[0] as keyof typeof DomainSchema.Values;
+        const domain = params.entity_id.split('.')[0] as keyof typeof DomainSchema.enum;
 
-        if (!Object.values(DomainSchema.Values).includes(domain)) {
+        if (!Object.values(DomainSchema.enum).includes(domain)) {
           throw new Error(`Unsupported domain: ${domain}`);
         }
 
@@ -680,7 +659,6 @@ async function main() {
       }
     }
   };
-  server.addTool(controlTool);
   tools.push(controlTool);
 
   // Add the history tool
@@ -733,7 +711,6 @@ async function main() {
       }
     },
   };
-  server.addTool(historyTool);
   tools.push(historyTool);
 
   // Add the scenes tool
@@ -804,7 +781,6 @@ async function main() {
       }
     },
   };
-  server.addTool(sceneTool);
   tools.push(sceneTool);
 
   // Add the notification tool
@@ -815,7 +791,7 @@ async function main() {
       message: z.string().describe('The notification message'),
       title: z.string().optional().describe('The notification title'),
       target: z.string().optional().describe('Specific notification target (e.g., mobile_app_phone)'),
-      data: z.record(z.any()).optional().describe('Additional notification data'),
+      data: z.record(z.string(), z.any()).optional().describe('Additional notification data'),
     }),
     execute: async (params: NotifyParams) => {
       try {
@@ -851,7 +827,6 @@ async function main() {
       }
     },
   };
-  server.addTool(notifyTool);
   tools.push(notifyTool);
 
   // Add the automation tool
@@ -924,7 +899,6 @@ async function main() {
       }
     },
   };
-  server.addTool(automationTool);
   tools.push(automationTool);
 
   // Add the addon tool
@@ -1029,7 +1003,6 @@ async function main() {
       }
     },
   };
-  server.addTool(addonTool);
   tools.push(addonTool);
 
   // Add the package tool
@@ -1116,7 +1089,6 @@ async function main() {
       }
     },
   };
-  server.addTool(packageTool);
   tools.push(packageTool);
 
   // Extend the automation tool with more functionality
@@ -1277,7 +1249,6 @@ async function main() {
       }
     },
   };
-  server.addTool(automationConfigTool);
   tools.push(automationConfigTool);
 
   // Add SSE endpoint
@@ -1360,7 +1331,6 @@ async function main() {
       };
     }
   };
-  server.addTool(subscribeEventsTool);
   tools.push(subscribeEventsTool);
 
   // Add statistics endpoint
@@ -1384,13 +1354,12 @@ async function main() {
       };
     }
   };
-  server.addTool(getSSEStatsTool);
   tools.push(getSSEStatsTool);
 
   logger.debug('[server:init]', 'Initializing MCP Server...');
 
   // Start the server
-  await server.start();
+  await startStdioServer('home-assistant', '0.1.0', tools);
   logger.info('[server:init]', `MCP Server started on port ${PORT}`);
   logger.info('[server:init]', 'Home Assistant server running on stdio');
   logger.info('[server:init]', 'SSE endpoints initialized');
