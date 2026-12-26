@@ -61,7 +61,6 @@ home-assistant_v2.db
 home-assistant_v2.db-*
 .
 
-package-lock.json
 yarn.lock
 pnpm-lock.yaml
 bun.lockb

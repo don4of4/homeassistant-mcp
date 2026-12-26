@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      # Also builds dist/ through the prepare script.
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run test:smoke
+      - name: Build the Docker image
+        run: docker build -t homeassistant-mcp:ci .
+      - name: Start the image without credentials
+        run: |
+          # The server must load all its modules and stop at the credential check.
+          output=$(docker run --rm homeassistant-mcp:ci 2>&1) && exit 1
+          echo "$output"
+          grep -q 'FATAL: HASS_TOKEN is required' <<< "$output"

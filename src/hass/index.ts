@@ -12,7 +12,7 @@ type Environments = "development" | "production" | "test";
 type HassServiceMethod = (data: Record<string, unknown>) => Promise<void>;
 
 type HassServices = {
-  [K in keyof typeof DomainSchema.Values]: {
+  [K in keyof typeof DomainSchema.enum]: {
     [service: string]: HassServiceMethod;
   };
 };
@@ -86,6 +86,7 @@ type HassConfiguration = {
 };
 
 // application
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- the library expects {} for "no services"
 const MY_APP = CreateApplication<ApplicationConfiguration, {}>({
   configuration: {
     NODE_ENV: {
@@ -202,7 +203,7 @@ export class HassWebSocketClient extends EventEmitter {
           const message = JSON.parse(data);
           this.handleMessage(message);
         } catch (error) {
-          this.emit('error', new Error('Failed to parse message'));
+          this.emitError(new Error('Failed to parse message'));
         }
       });
 
@@ -217,14 +218,27 @@ export class HassWebSocketClient extends EventEmitter {
       });
 
       this.ws.on('error', (error) => {
-        this.emit('error', error);
         reject(error);
+        this.emitError(error);
       });
+
+      this.once('auth_ok', resolve);
+      this.once('auth_invalid', () => reject(new Error('Authentication failed')));
     });
+  }
+
+  // EventEmitter throws on 'error' events nobody listens for.
+  private emitError(error: Error): void {
+    if (this.listenerCount('error') > 0) {
+      this.emit('error', error);
+    }
   }
 
   private handleMessage(message: any): void {
     switch (message.type) {
+      case 'auth_required':
+        // Sent by Home Assistant on connect; the auth message goes out on 'open'.
+        break;
       case 'auth_ok':
         this.emit('auth_ok');
         break;
@@ -244,7 +258,7 @@ export class HassWebSocketClient extends EventEmitter {
         }
         break;
       default:
-        this.emit('error', new Error(`Unknown message type: ${message.type}`));
+        this.emitError(new Error(`Unknown message type: ${message.type}`));
     }
   }
 

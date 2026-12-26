@@ -37,7 +37,7 @@ const interpretRequestSchema = z.object({
         timestamp: z.string(),
         location: z.string(),
         previous_actions: z.array(z.any()),
-        environment_state: z.record(z.any())
+        environment_state: z.record(z.string(), z.any())
     }),
     model: z.enum(['claude', 'gpt4', 'custom']).optional()
 });

@@ -182,7 +182,8 @@ npm install        # Install dependencies
 npm run dev        # Development mode with hot reload
 npm run build      # Build for production
 npm run lint       # Lint code
-npx jest           # Run tests
+npm test           # Run unit tests
+npm run test:smoke # Call every tool on the built server against a fake Home Assistant
 ```
 
 ## License

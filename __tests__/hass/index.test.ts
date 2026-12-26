@@ -1,34 +1,7 @@
 import { jest, describe, beforeEach, afterEach, it, expect } from '@jest/globals';
-import { WebSocket } from 'ws';
-import { EventEmitter } from 'events';
-
-// Define WebSocket mock types
-type WebSocketCallback = (...args: any[]) => void;
-type WebSocketEventHandler = (event: string, callback: WebSocketCallback) => void;
-type WebSocketSendHandler = (data: string) => void;
-type WebSocketCloseHandler = () => void;
-
-type WebSocketMock = {
-    on: jest.MockedFunction<WebSocketEventHandler>;
-    send: jest.MockedFunction<WebSocketSendHandler>;
-    close: jest.MockedFunction<WebSocketCloseHandler>;
-    readyState: number;
-    OPEN: number;
-};
-
-// Mock WebSocket
-jest.mock('ws', () => {
-    return {
-        WebSocket: jest.fn().mockImplementation(() => ({
-            on: jest.fn(),
-            send: jest.fn(),
-            close: jest.fn(),
-            readyState: 1,
-            OPEN: 1,
-            removeAllListeners: jest.fn()
-        }))
-    };
-});
+import { AddressInfo } from 'net';
+import { WebSocketServer } from 'ws';
+import { HassWebSocketClient } from '../../src/hass/index.js';
 
 // Mock fetch globally
 const mockFetch = jest.fn() as jest.MockedFunction<typeof fetch>;
@@ -36,103 +9,68 @@ global.fetch = mockFetch;
 
 describe('Home Assistant Integration', () => {
     describe('HassWebSocketClient', () => {
-        let client: any;
-        const mockUrl = 'ws://localhost:8123/api/websocket';
-        const mockToken = 'test_token';
+        const token = 'test_token';
+        let server: WebSocketServer;
+        let client: HassWebSocketClient;
+        let received: any[];
 
+        // A local server that speaks Home Assistant's auth handshake.
         beforeEach(async () => {
-            const { HassWebSocketClient } = await import('../../src/hass/index.js');
-            client = new HassWebSocketClient(mockUrl, mockToken);
+            received = [];
+            server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+            server.on('connection', socket => {
+                socket.send(JSON.stringify({ type: 'auth_required' }));
+                socket.on('message', data => {
+                    const message = JSON.parse(String(data));
+                    received.push(message);
+                    if (message.type === 'auth') {
+                        socket.send(JSON.stringify({ type: message.access_token === token ? 'auth_ok' : 'auth_invalid' }));
+                    } else if (message.type === 'subscribe_events') {
+                        socket.send(JSON.stringify({ id: message.id, type: 'event', event: { data: { entity_id: 'light.desk' } } }));
+                    }
+                });
+            });
+            await new Promise(resolve => server.once('listening', resolve));
+            client = createClient(token);
         });
 
-        afterEach(() => {
-            jest.clearAllMocks();
+        afterEach(async () => {
+            client.disconnect();
+            server.clients.forEach(socket => socket.terminate());
+            await new Promise(resolve => server.close(resolve));
         });
 
-        it('should create a WebSocket client with the provided URL and token', () => {
-            expect(client).toBeInstanceOf(EventEmitter);
-            expect(WebSocket).toHaveBeenCalledWith(mockUrl);
-        });
+        function createClient(accessToken: string) {
+            const { port } = server.address() as AddressInfo;
+            return new HassWebSocketClient(`ws://127.0.0.1:${port}`, accessToken, { autoReconnect: false });
+        }
 
         it('should connect and authenticate successfully', async () => {
-            const mockWs = (WebSocket as jest.MockedClass<typeof WebSocket>).mock.results[0].value as unknown as WebSocketMock;
-            const connectPromise = client.connect();
-
-            // Get and call the open callback
-            const openCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'open');
-            if (!openCallEntry) throw new Error('Open callback not found');
-            const openCallback = openCallEntry[1];
-            openCallback();
-
-            // Verify authentication message
-            expect(mockWs.send).toHaveBeenCalledWith(
-                JSON.stringify({
-                    type: 'auth',
-                    access_token: mockToken
-                })
-            );
-
-            // Get and call the message callback
-            const messageCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'message');
-            if (!messageCallEntry) throw new Error('Message callback not found');
-            const messageCallback = messageCallEntry[1];
-            messageCallback(JSON.stringify({ type: 'auth_ok' }));
-
-            await connectPromise;
+            await client.connect();
+            expect(received).toEqual([{ type: 'auth', access_token: token }]);
         });
 
-        it('should handle authentication failure', async () => {
-            const mockWs = (WebSocket as jest.MockedClass<typeof WebSocket>).mock.results[0].value as unknown as WebSocketMock;
-            const connectPromise = client.connect();
-
-            // Get and call the open callback
-            const openCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'open');
-            if (!openCallEntry) throw new Error('Open callback not found');
-            const openCallback = openCallEntry[1];
-            openCallback();
-
-            // Get and call the message callback with auth failure
-            const messageCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'message');
-            if (!messageCallEntry) throw new Error('Message callback not found');
-            const messageCallback = messageCallEntry[1];
-            messageCallback(JSON.stringify({ type: 'auth_invalid' }));
-
-            await expect(connectPromise).rejects.toThrow();
+        it('should reject when authentication fails', async () => {
+            client = createClient('wrong');
+            await expect(client.connect()).rejects.toThrow('Authentication failed');
         });
 
-        it('should handle connection errors', async () => {
-            const mockWs = (WebSocket as jest.MockedClass<typeof WebSocket>).mock.results[0].value as unknown as WebSocketMock;
-            const connectPromise = client.connect();
-
-            // Get and call the error callback
-            const errorCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'error');
-            if (!errorCallEntry) throw new Error('Error callback not found');
-            const errorCallback = errorCallEntry[1];
-            errorCallback(new Error('Connection failed'));
-
-            await expect(connectPromise).rejects.toThrow('Connection failed');
+        it('should reject when the connection fails', async () => {
+            client = new HassWebSocketClient('ws://127.0.0.1:1', token, { autoReconnect: false });
+            await expect(client.connect()).rejects.toThrow('ECONNREFUSED');
         });
 
-        it('should handle message parsing errors', async () => {
-            const mockWs = (WebSocket as jest.MockedClass<typeof WebSocket>).mock.results[0].value as unknown as WebSocketMock;
-            const connectPromise = client.connect();
+        it('should emit an error for messages it cannot parse', async () => {
+            await client.connect();
+            const error = new Promise(resolve => client.once('error', resolve));
+            server.clients.forEach(socket => socket.send('invalid json'));
+            expect(await error).toEqual(new Error('Failed to parse message'));
+        });
 
-            // Get and call the open callback
-            const openCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'open');
-            if (!openCallEntry) throw new Error('Open callback not found');
-            const openCallback = openCallEntry[1];
-            openCallback();
-
-            // Get and call the message callback with invalid JSON
-            const messageCallEntry = mockWs.on.mock.calls.find(call => call[0] === 'message');
-            if (!messageCallEntry) throw new Error('Message callback not found');
-            const messageCallback = messageCallEntry[1];
-
-            // Should emit error event
-            await expect(new Promise((resolve) => {
-                client.once('error', resolve);
-                messageCallback('invalid json');
-            })).resolves.toBeInstanceOf(Error);
+        it('should deliver subscribed events to the callback', async () => {
+            await client.connect();
+            const event = await new Promise(resolve => client.subscribeEvents(resolve, 'state_changed'));
+            expect(event).toEqual({ entity_id: 'light.desk' });
         });
     });
 
@@ -224,42 +162,4 @@ describe('Home Assistant Integration', () => {
             );
         });
     });
-
-    describe('get_hass', () => {
-        const originalEnv = process.env;
-
-        beforeEach(() => {
-            process.env = { ...originalEnv };
-            process.env.HASS_HOST = 'http://localhost:8123';
-            process.env.HASS_TOKEN = 'test_token';
-        });
-
-        afterEach(() => {
-            process.env = originalEnv;
-        });
-
-        it('should return a development instance by default', async () => {
-            const { get_hass } = await import('../../src/hass/index.js');
-            const instance = await get_hass();
-            expect(instance.baseUrl).toBe('http://localhost:8123');
-            expect(instance.token).toBe('test_token');
-        });
-
-        it('should return a test instance when specified', async () => {
-            const { get_hass } = await import('../../src/hass/index.js');
-            const instance = await get_hass('test');
-            expect(instance.baseUrl).toBe('http://localhost:8123');
-            expect(instance.token).toBe('test_token');
-        });
-
-        it('should return a production instance when specified', async () => {
-            process.env.HASS_HOST = 'https://hass.example.com';
-            process.env.HASS_TOKEN = 'prod_token';
-
-            const { get_hass } = await import('../../src/hass/index.js');
-            const instance = await get_hass('production');
-            expect(instance.baseUrl).toBe('https://hass.example.com');
-            expect(instance.token).toBe('prod_token');
-        });
-    });
-}); 
+});

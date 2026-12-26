@@ -78,7 +78,7 @@ export const AIConfidenceSchema = z.object({
 export const AIIntentSchema = z.object({
     action: z.string(),
     target: z.string(),
-    parameters: z.record(z.any()),
+    parameters: z.record(z.string(), z.any()),
     raw_input: z.string()
 });
 
@@ -88,7 +88,7 @@ export const AIContextSchema = z.object({
     timestamp: z.string(),
     location: z.string(),
     previous_actions: z.array(AIIntentSchema),
-    environment_state: z.record(z.any())
+    environment_state: z.record(z.string(), z.any())
 });
 
 export const AIResponseSchema = z.object({
@@ -97,7 +97,7 @@ export const AIResponseSchema = z.object({
         success: z.boolean(),
         action_taken: z.string(),
         entities_affected: z.array(z.string()),
-        state_changes: z.record(z.any())
+        state_changes: z.record(z.string(), z.any())
     }),
     next_suggestions: z.array(z.string()),
     confidence: AIConfidenceSchema,
@@ -116,7 +116,7 @@ export const AIRateLimitSchema = z.object({
     requests_per_minute: z.number(),
     requests_per_hour: z.number(),
     concurrent_requests: z.number(),
-    model_specific_limits: z.record(z.object({
+    model_specific_limits: z.record(z.string(), z.object({
         requests_per_minute: z.number(),
         requests_per_hour: z.number()
     }))
